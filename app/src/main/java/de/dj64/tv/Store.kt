@@ -60,7 +60,7 @@ class Store(context: Context) {
         set(value) = put("uaCustom", value)
 
     fun userAgent(mode: Int = uaMode): String = when (mode) {
-        1 -> "DJ64/1.9"
+        1 -> "DJ64/2.0"
         2 -> "Mozilla/5.0 (Linux; Android 11; TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
         3 -> "Kodi/20.2 (Linux; Android 11; TV) Version/20.2"
         4 -> "IPTVSmartersPro"
@@ -68,6 +68,38 @@ class Store(context: Context) {
         6 -> uaCustom.ifBlank { "VLC/3.0.20 LibVLC/3.0.20" }
         else -> "VLC/3.0.20 LibVLC/3.0.20"
     }
+
+    // ---- Version 2.0: EPG-Verschiebung, Sprachen, Geräte-ID
+    var epgShiftMin: Int
+        get() = p.getInt("epgShift", 0)
+        set(value) = p.edit().putInt("epgShift", value).apply()
+    var prefAudio: Int // 0 aus, 1 de, 2 tr, 3 en, 4 fr, 5 es
+        get() = p.getInt("prefAudio", 0)
+        set(value) = p.edit().putInt("prefAudio", value).apply()
+    var prefSub: Int // 0 aus, 1 de, 2 tr, 3 en
+        get() = p.getInt("prefSub", 0)
+        set(value) = p.edit().putInt("prefSub", value).apply()
+    val deviceId: String
+        get() {
+            var v = p.getString("deviceId", null)
+            if (v == null) {
+                val r = java.security.SecureRandom()
+                v = "DJ64-" + (1..12).map { "0123456789ABCDEF"[r.nextInt(16)] }.joinToString("")
+                p.edit().putString("deviceId", v).apply()
+            }
+            return v
+        }
+    val deviceKey: String
+        get() {
+            var v = p.getString("deviceKey", null)
+            if (v == null) {
+                val r = java.security.SecureRandom()
+                val a = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+                v = (1..8).map { a[r.nextInt(a.length)] }.joinToString("")
+                p.edit().putString("deviceKey", v).apply()
+            }
+            return v
+        }
 
     // ---- Player-Engine, Stream-Format, Anmeldeart
     var engineLive: Int // 0 eingebaut, 1 VLC, 2 MX Player, 3 Systemauswahl

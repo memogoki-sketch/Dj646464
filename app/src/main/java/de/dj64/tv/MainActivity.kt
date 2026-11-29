@@ -193,6 +193,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         store = Store(this)
+        Epg.offsetMs = store.epgShiftMin * 60_000L
         uiScale = store.uiScale
         buildRoot()
         applyBackground()
@@ -1071,7 +1072,7 @@ class MainActivity : Activity() {
                 st(R.drawable.ic_tune, "Leistung", "Puffer · Vorschau · Intro") { perfMenu() },
                 st(R.drawable.ic_weather, "Wetter", if (store.wxName.isBlank()) "Ort wählen" else store.wxName) { weatherSettings() },
                 st(R.drawable.ic_trash, "Cache leeren", null) { clearCache() },
-                st(R.drawable.ic_info, "Info und Tasten", "Version 1.9") { showInfo() }
+                st(R.drawable.ic_info, "Info und Tasten", "Version 2.0") { showInfo() }
             )
         )
         grid.addView(
@@ -1248,7 +1249,10 @@ class MainActivity : Activity() {
             "Schneller spulen beim Gedrückthalten: ${onOff(store.accelSeek)}",
             "Film/Serie – Fortsetzen: ${resumeName()}",
             "Lautstärke in der App: ${store.volume} %",
-            "Bildschirmformat: ${resizeNames[store.resize]}"
+            "Bildschirmformat: ${resizeNames[store.resize]}",
+            "Bevorzugte Tonspur: ${audioLangNames[store.prefAudio]}",
+            "Standard-Untertitel: ${subLangNames[store.prefSub]}",
+            "EPG-Zeitverschiebung: ${shiftText(store.epgShiftMin)}"
         )
         AlertDialog.Builder(this)
             .setTitle("Player")
@@ -1260,10 +1264,57 @@ class MainActivity : Activity() {
                     3 -> { store.accelSeek = !store.accelSeek; playerSettings() }
                     4 -> pickResume()
                     5 -> pickVolume()
+                    7 -> pickLang(true)
+                    8 -> pickLang(false)
+                    9 -> pickShift()
                     else -> pickResize()
                 }
             }
             .setNegativeButton("Schließen", null)
+            .show()
+    }
+
+    private val audioLangNames = arrayOf("Aus", "Deutsch", "Türkisch", "Englisch", "Französisch", "Spanisch")
+    private val audioLangCodes = arrayOf("", "de", "tr", "en", "fr", "es")
+    private val subLangNames = arrayOf("Aus", "Deutsch", "Türkisch", "Englisch")
+    private val subLangCodes = arrayOf("", "de", "tr", "en")
+
+    private fun shiftText(min: Int) = if (min == 0) "keine" else "${if (min > 0) "+" else "−"}${Math.abs(min) / 60}${if (Math.abs(min) % 60 != 0) ",5" else ""} Std."
+
+    private fun pickLang(audio: Boolean) {
+        val names = if (audio) audioLangNames else subLangNames
+        AlertDialog.Builder(this)
+            .setTitle(if (audio) "Bevorzugte Tonspur" else "Standard-Untertitel")
+            .setSingleChoiceItems(names, if (audio) store.prefAudio else store.prefSub) { d, which ->
+                if (audio) store.prefAudio = which else store.prefSub = which
+                applyLangPrefs()
+                d.dismiss()
+                playerSettings()
+            }
+            .show()
+    }
+
+    private fun applyLangPrefs() {
+        val p = player ?: return
+        val b = p.trackSelectionParameters.buildUpon()
+            .setPreferredAudioLanguage(audioLangCodes[store.prefAudio].ifEmpty { null })
+        val sl = subLangCodes[store.prefSub]
+        if (sl.isEmpty()) b.setPreferredTextLanguage(null).setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, true)
+        else b.setPreferredTextLanguage(sl).setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, false)
+        p.trackSelectionParameters = b.build()
+    }
+
+    private fun pickShift() {
+        val vals = (-24..24).map { it * 30 }
+        val names = vals.map { shiftText(it) }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("EPG-Zeitverschiebung")
+            .setSingleChoiceItems(names, vals.indexOf(store.epgShiftMin).coerceAtLeast(24)) { d, which ->
+                store.epgShiftMin = vals[which]
+                Epg.offsetMs = vals[which] * 60_000L
+                d.dismiss()
+                playerSettings()
+            }
             .show()
     }
 
@@ -2163,6 +2214,7 @@ class MainActivity : Activity() {
             }
         }
         labels.add("Zugangsdaten bearbeiten"); acts.add { showAccountDialog() }
+        labels.add("📱 Einrichtung per Handy/PC (Heimnetz)"); acts.add { setupDialog() }
         labels.add("Aktives Profil umbenennen"); acts.add {
             askName("Profil umbenennen", store.profileName(store.activeProfile)) { n ->
                 store.renameProfile(store.activeProfile, n)
@@ -2351,7 +2403,7 @@ class MainActivity : Activity() {
 
     private fun playArchive(ch: Channel, p: Prog) {
         val mins = ((p.stop - p.start) / 60_000).toInt().coerceAtLeast(1)
-        val u = Catchup.url(ch, p.start, mins)
+        val u = Catchup.url(ch, p.start - Epg.offsetMs, mins)
         if (u == null) { status("Archiv für diesen Sender nicht verfügbar", 3000); return }
         val a = ch.copy(name = "${ch.name} – ${p.title}", url = u, kind = Kind.MOVIE, archiveDays = 0, catchupSource = "")
         val back = Pair(browseCat, if (screen == Screen.PLAYER) playIndex else (chanList?.selectedItemPosition ?: -1))
@@ -2529,9 +2581,10 @@ class MainActivity : Activity() {
             "M3U: ${hostOf(store.playlistUrl())}"
         } else "(keine)"
         AlertDialog.Builder(this)
-            .setTitle("DJ64 1.9")
+            .setTitle("DJ64 2.0")
             .setMessage(
                 "Live-TV: ${count(Kind.LIVE)}   Filme: ${count(Kind.MOVIE)}   Serien: ${count(Kind.SERIES)}\n" +
+                    "Geräte-ID: ${store.deviceId}\nDevice Key: ${store.deviceKey}\n" +
                     "Favoriten: ${store.favoriteSet().size}\nNetzwerk: ${networkText()}\nQuelle: $source\n\n" +
                     "In der Liste:\n" +
                     "• Live-TV: Sender auswählen = Vorschau rechts, OK = Vollbild\n" +
@@ -2540,6 +2593,8 @@ class MainActivity : Activity() {
                     "• Live: Hoch/Runter = Sender wechseln, OK/Links = zurück zur Liste\n" +
                     "• Film/Serie: Links/Rechts = Spulen, OK = Pause, Hoch/Runter = App-Lautstärke\n" +
                     "• Rote Taste = Bildschirmformat wechseln\n" +
+                    "• Menü-Taste: Ton, Untertitel, Tempo, Einschlaf-Timer\n" +
+                    "• Zifferntasten: Sender-Nummer, Blau/Letzter-Sender-Taste: zurück zum vorigen Sender\n" +
                     "• Zurück = zur Liste"
             )
             .setPositiveButton("OK", null)
@@ -2639,6 +2694,7 @@ class MainActivity : Activity() {
 
     private fun initPlayer() {
         if (player != null) return
+        Epg.offsetMs = store.epgShiftMin * 60_000L
         val dataSource = DefaultHttpDataSource.Factory().also { httpFactory = it }
             .setUserAgent(store.userAgent())
             .setAllowCrossProtocolRedirects(true)
@@ -2701,6 +2757,7 @@ class MainActivity : Activity() {
         })
         playerView.player = p
         player = p
+        applyLangPrefs()
     }
 
     private fun hm(ms: Long): String = SimpleDateFormat("HH:mm", Locale.GERMANY).format(Date(ms))
@@ -2742,6 +2799,7 @@ class MainActivity : Activity() {
     }
 
     private fun hidePlayer() {
+        handler.removeCallbacks(digitRun)
         savePos()
         handler.removeCallbacks(savePosRunnable)
         handler.removeCallbacks(retryRunnable)
@@ -2755,6 +2813,9 @@ class MainActivity : Activity() {
         val ch = list[index]
         handler.removeCallbacks(previewRunnable)
         if (launchExternal(ch)) return
+        if (screen == Screen.PLAYER && playKind == Kind.LIVE && ch.kind == Kind.LIVE) {
+            playList.getOrNull(playIndex)?.let { if (it.url != ch.url) prevUrl = it.url }
+        }
         playList = list
         playIndex = index
         playKind = ch.kind
@@ -2791,6 +2852,145 @@ class MainActivity : Activity() {
         val pos = playIndex
         if (playKind != Kind.LIVE) hidePlayer()
         showBrowse(playKind, browseCat, pos, browseQuery)
+    }
+
+    private var prevUrl = ""
+    private var digits = ""
+    private val digitRun = Runnable {
+        val n = digits.toIntOrNull() ?: 0
+        digits = ""
+        if (screen == Screen.PLAYER && n in 1..playList.size) play(playList, n - 1)
+        else if (screen == Screen.PLAYER) status("Kanal $n nicht vorhanden", 1800)
+    }
+
+    private fun typeDigit(d: Int) {
+        if (digits.length >= 4) digits = ""
+        digits += d
+        status("Kanal $digits", 0)
+        handler.removeCallbacks(digitRun)
+        handler.postDelayed(digitRun, 2000)
+    }
+
+    private fun lastChannel() {
+        val i = playList.indexOfFirst { it.url == prevUrl }
+        if (i >= 0) play(playList, i) else status("Kein vorheriger Sender", 1800)
+    }
+
+    private val sleepRun = Runnable {
+        sleepEnd = 0L
+        if (screen == Screen.PLAYER) { exitPlayer(); status("Einschlaf-Timer abgelaufen", 4000) }
+        else player?.pause()
+    }
+    private var sleepEnd = 0L
+
+    private fun playerMenu() {
+        val ch = playList.getOrNull(playIndex) ?: return
+        val labels = ArrayList<String>()
+        val acts = ArrayList<() -> Unit>()
+        labels.add("🔊 Tonspur"); acts.add { trackPicker(true) }
+        labels.add("💬 Untertitel"); acts.add { trackPicker(false) }
+        if (ch.kind != Kind.LIVE) { labels.add("⏩ Tempo"); acts.add { speedPicker() } }
+        val left = if (sleepEnd > 0) " (noch ${((sleepEnd - System.currentTimeMillis()) / 60000 + 1)} Min)" else ""
+        labels.add("😴 Einschlaf-Timer$left"); acts.add { sleepPicker() }
+        if (ch.kind == Kind.LIVE) { labels.add("Sender-Menü"); acts.add { channelMenu(ch, -1) } }
+        AlertDialog.Builder(this).setTitle(ch.name)
+            .setItems(labels.toTypedArray()) { _, w -> acts[w]() }
+            .setNegativeButton("Schließen", null).show()
+    }
+
+    private fun trackPicker(audio: Boolean) {
+        val p = player ?: return
+        val type = if (audio) androidx.media3.common.C.TRACK_TYPE_AUDIO else androidx.media3.common.C.TRACK_TYPE_TEXT
+        val groups = p.currentTracks.groups.filter { it.type == type }
+        val names = ArrayList<String>()
+        val picks = ArrayList<Pair<androidx.media3.common.Tracks.Group, Int>?>()
+        if (!audio) { names.add("Aus"); picks.add(null) }
+        for (g in groups) for (i in 0 until g.length) {
+            if (!g.isTrackSupported(i)) continue
+            val f = g.getTrackFormat(i)
+            val lang = f.language?.let { l -> runCatching { java.util.Locale(l).getDisplayLanguage(Locale.GERMAN) }.getOrNull()?.takeIf { it.isNotBlank() } ?: l }
+            val extra = if (audio && f.channelCount > 0) " · ${f.channelCount} Kanäle" else ""
+            names.add(((f.label ?: lang ?: "Spur ${names.size + 1}") + extra) + if (g.isTrackSelected(i)) "  ✔" else "")
+            picks.add(g to i)
+        }
+        if (names.isEmpty() || (!audio && picks.size == 1)) { status(if (audio) "Keine Tonspuren wählbar" else "Keine Untertitel vorhanden", 2500); return }
+        AlertDialog.Builder(this).setTitle(if (audio) "Tonspur" else "Untertitel")
+            .setItems(names.toTypedArray()) { _, w ->
+                val b = p.trackSelectionParameters.buildUpon()
+                val pk = picks[w]
+                if (pk == null) b.setTrackTypeDisabled(type, true)
+                else b.setTrackTypeDisabled(type, false).setOverrideForType(androidx.media3.common.TrackSelectionOverride(pk.first.mediaTrackGroup, pk.second))
+                p.trackSelectionParameters = b.build()
+            }
+            .setNegativeButton("Schließen", null).show()
+    }
+
+    private fun speedPicker() {
+        val p = player ?: return
+        val v = floatArrayOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+        AlertDialog.Builder(this).setTitle("Wiedergabetempo")
+            .setSingleChoiceItems(v.map { "${it}×" }.toTypedArray(), v.indexOfFirst { it == p.playbackParameters.speed }) { d, w ->
+                p.setPlaybackSpeed(v[w]); d.dismiss()
+            }.show()
+    }
+
+    private fun sleepPicker() {
+        val mins = intArrayOf(0, 15, 30, 45, 60, 90, 120)
+        AlertDialog.Builder(this).setTitle("Einschlaf-Timer")
+            .setItems(mins.map { if (it == 0) "Aus" else "$it Minuten" }.toTypedArray()) { _, w ->
+                handler.removeCallbacks(sleepRun)
+                if (mins[w] == 0) { sleepEnd = 0L; status("Timer aus", 1500) }
+                else {
+                    sleepEnd = System.currentTimeMillis() + mins[w] * 60_000L
+                    handler.postDelayed(sleepRun, mins[w] * 60_000L)
+                    status("Ausschalten in ${mins[w]} Min", 2000)
+                }
+            }.show()
+    }
+
+    // ---- Einrichtung per Handy/PC
+    private var setupServer: SetupServer? = null
+
+    private fun setupDialog() {
+        setupServer?.stop()
+        var dlg: AlertDialog? = null
+        val srv = SetupServer(store.deviceKey) { m ->
+            runOnUiThread { applySetup(m); dlg?.dismiss() }
+        }
+        setupServer = srv
+        if (!srv.start()) { status("Server konnte nicht gestartet werden", 3000); return }
+        val ip = SetupServer.localIp()
+        val msg = if (ip == null) "Kein WLAN/LAN gefunden." else
+            "Öffne am Handy oder PC (gleiches WLAN):\n\nhttp://$ip:${srv.port}\n\nDevice Key: ${store.deviceKey}\nGeräte-ID: ${store.deviceId}\n\n" +
+            "Nur im eigenen WLAN nutzen. Die Daten werden unverschlüsselt im Heimnetz übertragen."
+        dlg = AlertDialog.Builder(this).setTitle("Einrichtung per Handy/PC").setMessage(msg)
+            .setNegativeButton("Beenden", null)
+            .setOnDismissListener { srv.stop() }
+            .show()
+    }
+
+    private fun applySetup(m: Map<String, String>) {
+        val name = (m["profile"] ?: "").trim()
+        if (name.isNotEmpty()) {
+            val ex = store.profiles().firstOrNull { it.second.equals(name, true) }
+            val id = ex?.first ?: store.addProfile(name)
+            if (id != store.activeProfile) {
+                savePos()
+                store.activeProfile = id
+                channels = emptyList(); epg = null; headerEpgUrl = ""; openSeries = null
+            }
+        }
+        fun v(k: String) = (m[k] ?: "").trim()
+        if (v("server").isNotEmpty()) store.server = v("server")
+        if (v("user").isNotEmpty()) store.user = v("user")
+        if ((m["pass"] ?: "").isNotEmpty()) store.pass = m["pass"]!!
+        if (v("m3u").isNotEmpty()) store.url = v("m3u")
+        if (v("epg").isNotEmpty()) store.epgManual = v("epg")
+        showHome()
+        status("Einstellungen vom Handy übernommen", 3000)
+        loadCacheAsync()
+        val url = store.playlistUrl()
+        if (url.isNotBlank()) refreshPlaylist(url)
     }
 
     private fun zap(delta: Int) {
@@ -2897,7 +3097,10 @@ class MainActivity : Activity() {
                 true
             }
             KeyEvent.KEYCODE_PROG_RED -> { cycleResize(); true }
-            KeyEvent.KEYCODE_MENU -> { if (live) playList.getOrNull(playIndex)?.let { channelMenu(it, -1) } else exitPlayer(); true }
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_PROG_GREEN, KeyEvent.KEYCODE_CAPTIONS, KeyEvent.KEYCODE_INFO -> { playerMenu(); true }
+            KeyEvent.KEYCODE_PROG_BLUE, KeyEvent.KEYCODE_LAST_CHANNEL -> { if (live) lastChannel(); true }
+            in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> { if (live) typeDigit(keyCode - KeyEvent.KEYCODE_0); true }
+            in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> { if (live) typeDigit(keyCode - KeyEvent.KEYCODE_NUMPAD_0); true }
             else -> super.onKeyDown(keyCode, event)
         }
     }

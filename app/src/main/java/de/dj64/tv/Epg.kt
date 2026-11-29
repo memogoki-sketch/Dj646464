@@ -25,28 +25,35 @@ class Epg(
         return byId[id]
     }
 
-    fun nowNext(c: Channel, now: Long): Pair<Prog?, Prog?> {
+    private fun sh(p: Prog?): Prog? = if (p == null || offsetMs == 0L) p else Prog(p.start + offsetMs, p.stop + offsetMs, p.title, p.desc)
+
+    fun nowNext(c: Channel, now0: Long): Pair<Prog?, Prog?> {
+        val now = now0 - offsetMs
         val l = listFor(c) ?: return Pair(null, null)
         val cur = l.firstOrNull { it.start <= now && now < it.stop }
         val after = cur?.stop ?: now
         val next = l.firstOrNull { it.start >= after }
-        return Pair(cur, next)
+        return Pair(sh(cur), sh(next))
     }
 
-    fun past(c: Channel, now: Long, days: Int): List<Prog> {
+    fun past(c: Channel, now0: Long, days: Int): List<Prog> {
+        val now = now0 - offsetMs
         val l = listFor(c) ?: return emptyList()
         val from = now - days * 86_400_000L
-        return l.filter { it.stop <= now && it.start >= from }.reversed()
+        return l.filter { it.stop <= now && it.start >= from }.reversed().map { sh(it)!! }
     }
 
-    fun upcoming(c: Channel, now: Long, n: Int): Pair<Prog?, List<Prog>> {
+    fun upcoming(c: Channel, now0: Long, n: Int): Pair<Prog?, List<Prog>> {
+        val now = now0 - offsetMs
         val l = listFor(c) ?: return Pair(null, emptyList())
         val cur = l.firstOrNull { it.start <= now && now < it.stop }
         val after = cur?.stop ?: now
-        return Pair(cur, l.filter { it.start >= after }.take(n))
+        return Pair(sh(cur), l.filter { it.start >= after }.take(n).map { sh(it)!! })
     }
 
     companion object {
+        /** EPG-Zeitverschiebung in ms (nur Anzeige; Archiv rechnet zurück). */
+        @Volatile var offsetMs: Long = 0L
         fun norm(s: String): String = s.lowercase().filter { it.isLetterOrDigit() }
 
         fun load(

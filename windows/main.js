@@ -5,6 +5,7 @@ const logic = require('./engine-logic.js');
 const { Worker } = require('worker_threads');
 const xtream = require('./xtream.js');
 const { parseEpgBuffer } = require('./epg.js');
+const { createSetupServer } = require('./setup-server.js');
 const path = require('path');
 const fs = require('fs');
 const zlib = require('zlib');
@@ -350,6 +351,20 @@ ipcMain.handle('set-fullscreen', async (_e, on) => {
   win.setFullScreen(!!on);
   return win.isFullScreen();
 });
+
+// ---------------------------------------------------------------- Einrichtung per Handy/PC im Heimnetz
+
+const setupSrv = createSetupServer();
+ipcMain.handle('setup-start', async (_e, deviceKey) => {
+  const key = String(deviceKey || '');
+  if (key.length < 6) throw new Error('Device Key fehlt');
+  const r = await setupSrv.start(key, (data) => {
+    if (win && !win.isDestroyed()) win.webContents.send('setup-data', data);
+  });
+  return r;
+});
+ipcMain.handle('setup-stop', async () => { setupSrv.stop(); return true; });
+app.on('before-quit', () => setupSrv.stop());
 
 // ---------------------------------------------------------------- Fenster
 

@@ -83,6 +83,31 @@ const S = {
   }
 };
 
+/* ---------------- Geräte-ID und Device Key ---------------- */
+
+// Eine zufällig erzeugte, nur für diese Installation geltende Kennung (keine echte MAC-Adresse).
+const KEY_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // ohne I, O, 0, 1
+function deviceId() {
+  let v = S.get('devId', '');
+  if (!/^DJ64-[0-9A-F]{12}$/.test(v)) {
+    const a = new Uint8Array(6);
+    crypto.getRandomValues(a);
+    v = 'DJ64-' + [...a].map((b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+    S.set('devId', v);
+  }
+  return v;
+}
+function deviceKey() {
+  let v = S.get('devKey', '');
+  if (!/^[A-HJ-NP-Z2-9]{8}$/.test(v)) {
+    const a = new Uint8Array(8);
+    crypto.getRandomValues(a);
+    v = [...a].map((b) => KEY_CHARS[b % 32]).join('');
+    S.set('devKey', v);
+  }
+  return v;
+}
+
 /* ---------------- Icons ---------------- */
 
 const ICONS = {
@@ -148,6 +173,7 @@ const state = {
   counts: { live: 0, movie: 0, series: 0 },
   headerEpg: '',
   epg: null,
+  epgRaw: null,
   screen: 'home',
   full: false,
   kind: 'live',
@@ -788,11 +814,43 @@ function epgOpts() {
   return epgOptsVal;
 }
 
+/** Zeitverschiebung des Programmführers in Minuten (−720…+720, Schritte von 30 Minuten). */
+const epgOffMin = () => {
+  const v = Number(S.get('epgOff', 0));
+  return Number.isFinite(v) ? Math.max(-720, Math.min(720, Math.round(v / 30) * 30)) : 0;
+};
+const epgOffMs = () => epgOffMin() * 60000;
+const EPG_OFFS = Array.from({ length: 49 }, (_v, i) => (i - 24) * 30);
+const offLabel = (m) => (m === 0 ? '0 h (keine)' : (m > 0 ? '+' : '−') + String(Math.abs(m) / 60).replace('.', ',') + ' h');
+
+/** Verschiebt Beginn und Ende aller Sendungen; die Rohdaten bleiben unverändert (state.epgRaw). */
+function shiftEpg(raw) {
+  if (!raw) return null;
+  const o = epgOffMs();
+  if (!o) return raw;
+  const channels = {};
+  for (const id of Object.keys(raw.channels)) {
+    channels[id] = raw.channels[id].map((p) => { const q = p.slice(); q[0] += o; q[1] += o; return q; });
+  }
+  return Object.assign({}, raw, { channels });
+}
+
+function applyEpgOffset() {
+  state.epg = shiftEpg(state.epgRaw);
+  if (state.screen === 'browse') {
+    refreshRows();
+    const ch = state.items[state.sel];
+    if (ch) updatePane(ch);
+  } else if (state.screen === 'settings') renderSettings();
+  if (state.full) buildControls();
+}
+
 async function loadEpg(verbose) {
   const pid = PID;
   const url = epgUrl();
   if (!url) {
     state.epg = null;
+    state.epgRaw = null;
     if (verbose) toast('Keine EPG-Adresse vorhanden', 3000);
     return;
   }
@@ -800,7 +858,8 @@ async function loadEpg(verbose) {
   try {
     const res = await window.api.loadEpg(url, Object.assign({ pid }, epgOpts()));
     if (pid !== PID) return;
-    state.epg = res;
+    state.epgRaw = res;
+    state.epg = shiftEpg(res);
     const n = Object.keys(state.epg.channels).length;
     toast(`EPG geladen: ${n} Sender`, 2500);
     if (state.screen === 'browse') {
@@ -1135,6 +1194,7 @@ async function switchProfile(id) {
   favCache = null;
   xepsCache = null;
   state.epg = null;
+  state.epgRaw = null;
   state.folder = null;
   state.query = '';
   stopStream();
@@ -1189,6 +1249,7 @@ function showProfiles() {
       })
     });
     rows.push({ label: 'Zugangsdaten bearbeiten', value: profileName(), pick: () => showAccount() });
+    rows.push({ label: 'Einrichtung per Handy/PC (Heimnetz)', value: '', pick: () => showSetup() });
     rows.push({
       label: 'Umbenennen', value: '',
       pick: () => promptName('Profil umbenennen', profileName(), (name) => {
@@ -1965,7 +2026,9 @@ function playSyntheticBuiltin(c) {
 }
 
 function playArchive(ch, prog) {
-  const url = archiveUrl(ch, prog[0], prog[1]);
+  // Die angezeigten Zeiten enthalten die EPG-Verschiebung; der Server erwartet seine echte Zeit.
+  const o = epgOffMs();
+  const url = archiveUrl(ch, prog[0] - o, prog[1] - o);
   if (!url) { toast('Für diesen Sender ist kein Archiv möglich', 3000); return; }
   playSynthetic({ name: `${ch.name} – ${prog[2]}`, url, kind: 'movie', group: ch.group, logo: ch.logo, tvgId: '', archive: true });
 }
@@ -2058,7 +2121,7 @@ function renderSettings() {
       ${t('lock', 'Jugendschutz', parentalOn() ? 'PIN aktiv' : 'Aus', 'parental')}
       ${t('folder', 'Sortierung', sortMode() === 1 ? 'A–Z, Serien als Ordner' : 'Original', 'sortset')}
       ${t('trash', 'Cache leeren', '', 'cache')}
-      ${t('info', 'Info und Tasten', 'Version 1.5', 'info')}
+      ${t('info', 'Info und Tasten', 'Version 1.6', 'info')}
     </div>`;
   const f = $('#settings [data-act="account"]');
   if (f && !modals.length) f.focus();
@@ -2111,14 +2174,25 @@ function showEpgDialog() {
   body.innerHTML = `
     <div class="small">EPG-Adresse (XMLTV, auch .gz). Leer lassen, dann nutzt die App automatisch die Adresse aus der Playlist oder dem Xtream-Zugang.</div>
     <div style="margin:.7rem 0">Aktuell: ${auto ? 'gefunden' : 'keine'}${state.epg ? ` · ${Object.keys(state.epg.channels).length} Sender mit Programm` : ''}</div>
-    <input type="text" id="f-epg" placeholder="leer = automatisch" value="${esc(S.get('epg', ''))}">`;
-  openModal({
+    <input type="text" id="f-epg" placeholder="leer = automatisch" value="${esc(S.get('epg', ''))}">
+    <button class="opt" id="f-epgoff" style="margin-top:.8rem"><span>Zeitverschiebung</span><span class="val">${esc(offLabel(epgOffMin()))}</span></button>
+    <div class="small">Verschiebt alle Sendezeiten, wenn der Programmführer falsch geht (−12 bis +12 Stunden).</div>`;
+  const dlg = openModal({
     title: 'Programmführer (EPG)',
     body,
     buttons: [
       { label: 'Abbrechen' },
       { label: 'Speichern und laden', primary: true, onClick: (m) => { S.set('epg', $('#f-epg', m).value.trim()); loadEpg(true); } }
     ]
+  });
+  $('#f-epgoff', dlg.m).addEventListener('click', () => {
+    const cur0 = EPG_OFFS.indexOf(epgOffMin());
+    chooseDialog('EPG-Zeitverschiebung', EPG_OFFS.map(offLabel), cur0, (k) => {
+      S.set('epgOff', EPG_OFFS[k]);
+      applyEpgOffset();
+      const v = $('#f-epgoff .val', dlg.m);
+      if (v) v.textContent = offLabel(EPG_OFFS[k]);
+    });
   });
 }
 
@@ -2229,6 +2303,8 @@ function showPlayerSettings() {
     { label: 'Engine, Format & Kennung', value: engineName(S.get('engLive', 'auto')), pick: () => showEngine() },
     { label: 'Film- & Serien-Wiedergabe', value: 'Spulen · Fortsetzen', pick: () => showVodSettings() },
     { label: 'Standard-Lautstärke', value: S.get('volume', 100) + ' %', pick: (back) => pickDialog('Standard-Lautstärke', vols.map((v) => v + ' %'), vols.indexOf(S.get('volume', 100)), (k) => { S.set('volume', vols[k]); $('#video').volume = vols[k] / 100; }, back) },
+    { label: 'Bevorzugte Tonspur', value: LANG_PREF[S.get('prefAudio', 0)] || 'Aus', pick: (back) => pickDialog('Bevorzugte Tonspur', LANG_PREF, S.get('prefAudio', 0), (k) => S.set('prefAudio', k), back) },
+    { label: 'Standard-Untertitel', value: SUB_PREF[S.get('prefSub', 0)] || 'Aus', pick: (back) => pickDialog('Standard-Untertitel', SUB_PREF, S.get('prefSub', 0), (k) => S.set('prefSub', k), back) },
     { label: 'Bildschirmformat', value: RESIZES[S.get('resize', 0)], pick: (back) => pickDialog('Bildschirmformat', RESIZES, S.get('resize', 0), (k) => { S.set('resize', k); applyLook(); }, back) }
   ]);
 }
@@ -2333,15 +2409,16 @@ function showInfo() {
   let host = '';
   try { host = new URL(playlistUrl()).host; } catch (e) { host = ''; }
   openModal({
-    title: 'DJ64 für Windows 1.5',
-    body: `<div>Live-TV: ${n.live} &nbsp; Filme: ${n.movie} &nbsp; Serien: ${n.series}<br>Favoriten: ${favSet().size}<br>Quelle: ${usesXtream() ? 'Xtream (API): ' + esc(host) + ' (Benutzer ' + esc(S.get('user', '')) + ')' : host ? 'M3U: ' + esc(host) : '(keine)'}</div>
+    title: 'DJ64 für Windows 1.6',
+    body: `<div>Live-TV: ${n.live} &nbsp; Filme: ${n.movie} &nbsp; Serien: ${n.series}<br>Favoriten: ${favSet().size}<br>Geräte-ID: ${esc(deviceId())}<br>Device Key: ${esc(deviceKey())}<br>Quelle: ${usesXtream() ? 'Xtream (API): ' + esc(host) + ' (Benutzer ' + esc(S.get('user', '')) + ')' : host ? 'M3U: ' + esc(host) : '(keine)'}</div>
     <div class="small" style="margin-top:1rem;line-height:1.7">
       <b>In der Liste</b><br>
       Pfeile = auswählen · Links/Rechts = Kategorien/Liste · Enter = Abspielen · F = Favorit · Strg+F = Suche · Esc = zurück<br>
       <b>Beim Abspielen</b><br>
-      Live: Hoch/Runter = Sender wechseln · Film/Serie: Links/Rechts = Spulen, Hoch/Runter = Lautstärke<br>
+      Live: Hoch/Runter = Sender wechseln · Ziffern = Kanalnummer · L = letzter Sender · Film/Serie: Links/Rechts = Spulen, Hoch/Runter = Lautstärke<br>
       Serien: Enter öffnet den Ordner einer Serie, Esc schließt ihn<br>
       Rechtsklick, C oder Enter lange gedrückt = Menü: Favorit, Sendungsarchiv, Von vorn schauen<br>
+      T oder Rechtsklick = Player-Menü (Tonspur, Untertitel, Tempo, Einschlaf-Timer)<br>
       Leertaste = Pause · M = Ton aus · A = Bildformat · I = Info · F11 = Vollbild · Esc = zurück
     </div>`,
     buttons: [{ label: 'OK', primary: true }]
@@ -2454,6 +2531,7 @@ function startStream(ch) {
   if (cur && cur.url === ch.url && (mp || hls || video.src)) { placePlayer(); return; }
   saveResume();
   cur = ch;
+  video.playbackRate = 1;
   retries = 0;
   bufBoost = 0;
   pendingResume = null;
@@ -2491,6 +2569,7 @@ function tryEngine(i, token) {
   if (i >= engineOrder.length) { scheduleRetry(token); return; }
   destroyEngine();
   playedOnce = false;
+  prefDone = { a: false, s: false };
   const kind = engineOrder[i];
   const fail = () => {
     if (token !== loadToken) return;
@@ -2559,6 +2638,7 @@ video.addEventListener('playing', () => {
   const first = !playedOnce;
   playedOnce = true;
   if (first && pendingResume) applyResume();
+  if (first) { applyTrackPrefs(); setTimeout(applyTrackPrefs, 1500); setTimeout(applyTrackPrefs, 4000); }
   retries = 0;
   clearTimeout(watchdog);
   // Nach Spulen/Pufferung nur Lade-Hinweise entfernen, Spul-Rückmeldung bleibt stehen.
@@ -2640,6 +2720,7 @@ function playFull(index) {
   }
   if (isBlocked(ch)) { askUnlock(() => fillItems(state.sel)); return; }
   const list = state.items.filter((c) => !c.folder);
+  if (cur && cur.kind === 'live' && !cur.archive && state.play && state.play.list[state.play.idx] && state.play.list[state.play.idx] !== ch) state.prevLive = { list: state.play.list, idx: state.play.idx };
   state.sel = index;
   state.play = { list, idx: list.indexOf(ch) };
   S.set('last', ch.url);
@@ -2688,8 +2769,18 @@ function zap(d) {
     tries--;
   } while (tries > 0 && isBlocked(p.list[idx]));
   if (isBlocked(p.list[idx])) return;
-  p.idx = idx;
-  const ch = p.list[idx];
+  goChannel(idx);
+}
+
+/** Wechselt zum Sender idx der aktuellen (oder einer angegebenen) Liste und merkt sich den bisherigen Live-Sender. */
+function goChannel(idx, list) {
+  const p = state.play;
+  if (!p) return;
+  const l = list || p.list;
+  const ch = l[idx];
+  if (!ch || isBlocked(ch)) return;
+  if (cur && cur.kind === 'live' && !cur.archive && p.list[p.idx] && p.list[p.idx] !== ch) state.prevLive = { list: p.list, idx: p.idx };
+  state.play = { list: l, idx };
   S.set('last', ch.url);
   pushRecent(ch);
   const si = state.items.indexOf(ch);
@@ -2699,6 +2790,30 @@ function zap(d) {
   osd(ch.name, 3000);
   buildControls();
   showControls();
+}
+
+function lastChannel() {
+  const pv = state.prevLive;
+  if (!pv || !pv.list[pv.idx]) { osd('Kein letzter Sender', 1500); return; }
+  goChannel(pv.idx, pv.list);
+}
+
+let digitBuf = '';
+let digitTimer = 0;
+function digitKey(d) {
+  const p = state.play;
+  if (!p) return;
+  digitBuf = (digitBuf + d).slice(0, 4);
+  osd('Kanal ' + digitBuf, 0);
+  clearTimeout(digitTimer);
+  digitTimer = setTimeout(() => {
+    const n = parseInt(digitBuf, 10);
+    digitBuf = '';
+    if (n >= 1 && n <= p.list.length) {
+      if (state.play === p && p.list[n - 1] === p.list[p.idx]) { showNowInfo(); return; }
+      goChannel(n - 1);
+    } else osd('Kanal ' + n + ' gibt es nicht', 1800);
+  }, 2000);
 }
 
 function showNowInfo() {
@@ -2761,6 +2876,7 @@ function buildControls() {
     <button class="ibtn" data-ctl="mute" title="Ton aus (M)">${ic(video.muted || vol === 0 ? 'mute' : 'volume')}</button>
     <input type="range" id="ctl-vol" min="0" max="100" value="${video.muted ? 0 : vol}">
     <button class="ibtn" data-ctl="aspect" title="Bildformat (A)">${ic('aspect')}</button>
+    <button class="ibtn" data-ctl="menu" title="Ton, Untertitel, Timer (T)">${ic('tune')}</button>
     <button class="ibtn" data-ctl="fav" title="Favorit (F)">${ic('heart')}</button>
     <button class="ibtn" data-ctl="win" title="Vollbild (F11)">${ic('fullscreen')}</button>`;
   $('#player').classList.toggle('live-mode', live);
@@ -2799,6 +2915,7 @@ function ctlAction(a) {
   else if (a === 'play') togglePause();
   else if (a === 'mute') toggleMute();
   else if (a === 'aspect') cycleAspect();
+  else if (a === 'menu') showPlayerMenu();
   else if (a === 'fav') { const ch = cur; if (ch) toggleFav(ch); }
   else if (a === 'win') window.api.toggleFullscreen();
 }
@@ -2835,6 +2952,194 @@ function cycleAspect() {
   S.set('resize', n);
   applyLook();
   osd('Format: ' + RESIZES[n], 1800);
+}
+
+/* ---------------- Player-Menü: Tonspur, Untertitel, Tempo, Einschlaf-Timer ---------------- */
+
+const LANG_CODES = [null, 'de', 'tr', 'en', 'fr', 'es'];
+const LANG_PREF = ['Aus', 'Deutsch', 'Türkisch', 'Englisch', 'Französisch', 'Spanisch'];
+const SUB_CODES = [null, 'de', 'tr', 'en'];
+const SUB_PREF = ['Aus', 'Deutsch', 'Türkisch', 'Englisch'];
+const LANG_NAME = { de: 'Deutsch', tr: 'Türkisch', en: 'Englisch', fr: 'Französisch', es: 'Spanisch', it: 'Italienisch', ru: 'Russisch', ar: 'Arabisch' };
+const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+const SLEEPS = [0, 15, 30, 45, 60, 90, 120];
+let prefDone = { a: false, s: false };
+let sleepTimer = 0;
+let sleepAt = 0;
+
+function trackLabel(name, lang, i) {
+  const l = String(lang || '').toLowerCase();
+  const ln = LANG_NAME[l.slice(0, 2)] || (l && l !== 'und' ? l : '');
+  const n = String(name || '').trim();
+  if (n && ln && !n.toLowerCase().includes(ln.toLowerCase().slice(0, 3))) return n + ' (' + ln + ')';
+  return n || ln || 'Spur ' + (i + 1);
+}
+
+/** Liefert die wählbaren Ton- und Untertitelspuren der gerade genutzten Engine. */
+function getTracks() {
+  const audio = [];
+  const subs = [];
+  let subsOff = () => { try { Array.from(video.textTracks).forEach((t) => { t.mode = 'disabled'; }); } catch (e) { /* egal */ } };
+  try {
+    if (hls) {
+      (hls.audioTracks || []).forEach((t, i) => audio.push({ label: trackLabel(t.name, t.lang, i), lang: t.lang, active: hls.audioTrack === i, set: () => { hls.audioTrack = i; } }));
+      (hls.subtitleTracks || []).forEach((t, i) => subs.push({ label: trackLabel(t.name, t.lang, i), lang: t.lang, active: hls.subtitleTrack === i, set: () => { hls.subtitleTrack = i; hls.subtitleDisplay = true; } }));
+      subsOff = () => { hls.subtitleTrack = -1; };
+    } else if (dash) {
+      const l = dash.getTracksFor('audio') || [];
+      const c = dash.getCurrentTrackFor('audio');
+      l.forEach((t, i) => audio.push({ label: trackLabel((t.labels && t.labels[0] && t.labels[0].text) || '', t.lang, i), lang: t.lang, active: c === t, set: () => dash.setCurrentTrack(t) }));
+    }
+    const at = video.audioTracks;
+    if (!audio.length && at && at.length > 0) {
+      for (let i = 0; i < at.length; i++) {
+        audio.push({ label: trackLabel(at[i].label, at[i].language, i), lang: at[i].language, active: !!at[i].enabled, set: () => { for (let j = 0; j < at.length; j++) at[j].enabled = j === i; } });
+      }
+    }
+    if (!subs.length) {
+      const tt = Array.from(video.textTracks || []).filter((t) => t.kind === 'subtitles' || t.kind === 'captions');
+      tt.forEach((t, i) => subs.push({ label: trackLabel(t.label, t.language, i), lang: t.language, active: t.mode === 'showing', set: () => { tt.forEach((x) => { x.mode = x === t ? 'showing' : 'disabled'; }); } }));
+    }
+  } catch (e) { /* Engine ohne Spurinfo */ }
+  return { audio, subs, subsOff };
+}
+
+const langMatch = (t, code) => {
+  const l = String(t.lang || '').toLowerCase();
+  return l === code || l.startsWith(code + '-') || l.startsWith(code + '_') || t.label.toLowerCase().startsWith(LANG_NAME[code].toLowerCase().slice(0, 4));
+};
+
+/** Wählt bevorzugte Tonspur / Standard-Untertitel, sobald verfügbar. */
+function applyTrackPrefs() {
+  if (!cur) return;
+  const t = getTracks();
+  const pa = LANG_CODES[S.get('prefAudio', 0)];
+  if (!prefDone.a && pa && t.audio.length > 1) {
+    const k = t.audio.findIndex((x) => langMatch(x, pa));
+    if (k >= 0) { prefDone.a = true; if (!t.audio[k].active) t.audio[k].set(); }
+  }
+  const ps = SUB_CODES[S.get('prefSub', 0)];
+  if (!prefDone.s && ps && t.subs.length) {
+    const k = t.subs.findIndex((x) => langMatch(x, ps));
+    if (k >= 0) { prefDone.s = true; if (!t.subs[k].active) t.subs[k].set(); }
+  }
+}
+
+function setSleep(min) {
+  clearTimeout(sleepTimer);
+  sleepTimer = 0;
+  sleepAt = 0;
+  if (!min) { osd('Einschlaf-Timer aus', 1800); return; }
+  sleepAt = Date.now() + min * 60000;
+  sleepTimer = setTimeout(() => {
+    sleepTimer = 0;
+    sleepAt = 0;
+    if (state.full) exitFull();
+    stopStream();
+    toast('Einschlaf-Timer: Wiedergabe beendet', 6000);
+  }, min * 60000);
+  osd('Einschlaf-Timer: ' + min + ' Minuten', 2000);
+}
+
+const sleepLabel = () => (sleepAt ? 'noch ' + Math.max(1, Math.round((sleepAt - Date.now()) / 60000)) + ' min' : 'Aus');
+
+function showPlayerMenu() {
+  if (!cur) return;
+  const vod = cur.kind !== 'live' || !!cur.archive;
+  menuDialog('Player-Menü', () => {
+    const t = getTracks();
+    const act = t.audio.find((x) => x.active);
+    const sact = t.subs.find((x) => x.active);
+    const rows = [
+      {
+        label: 'Tonspur', value: t.audio.length ? (act ? act.label : '–') : 'nicht wählbar',
+        pick: (back) => {
+          if (!t.audio.length) { toast('Keine Tonspuren wählbar', 2500); back(); return; }
+          pickDialog('Tonspur', t.audio.map((x) => x.label), t.audio.findIndex((x) => x.active), (k) => { t.audio[k].set(); osd('Ton: ' + t.audio[k].label, 2000); }, back);
+        }
+      },
+      {
+        label: 'Untertitel', value: t.subs.length ? (sact ? sact.label : 'Aus') : 'keine',
+        pick: (back) => {
+          if (!t.subs.length) { toast('Keine Untertitel verfügbar', 2500); back(); return; }
+          pickDialog('Untertitel', ['Aus'].concat(t.subs.map((x) => x.label)), sact ? t.subs.indexOf(sact) + 1 : 0, (k) => { if (k === 0) t.subsOff(); else t.subs[k - 1].set(); }, back);
+        }
+      }
+    ];
+    if (vod) {
+      rows.push({
+        label: 'Geschwindigkeit', value: video.playbackRate + '×',
+        pick: (back) => pickDialog('Geschwindigkeit', SPEEDS.map((v) => v + '×'), SPEEDS.indexOf(video.playbackRate), (k) => { video.playbackRate = SPEEDS[k]; osd('Tempo ' + SPEEDS[k] + '×', 1500); }, back)
+      });
+    }
+    rows.push({
+      label: 'Einschlaf-Timer', value: sleepLabel(),
+      pick: (back) => pickDialog('Einschlaf-Timer', SLEEPS.map((m) => (m ? m + ' Minuten' : 'Aus')), (sleepAt ? -1 : 0), (k) => setSleep(SLEEPS[k]), back)
+    });
+    return rows;
+  });
+}
+
+/* ---------------- Einrichtung per Handy/PC im Heimnetz ---------------- */
+
+let setupApi = null;
+
+function setFor(id, k, v) {
+  const keep = PID;
+  PID = id;
+  try { S.set(k, v); } finally { PID = keep; }
+}
+
+/** Übernimmt Daten aus der Einrichtungsseite; leere Felder ändern nichts. */
+async function applySetupData(d) {
+  if (!d || typeof d !== 'object') return;
+  const name = String(d.profile || '').trim().slice(0, 40);
+  let id = PID;
+  if (name) {
+    const l = profileList();
+    const f = l.find((p) => p.name.toLowerCase() === name.toLowerCase());
+    if (f) id = f.id;
+    else {
+      id = Math.max(...l.map((p) => p.id)) + 1;
+      l.push({ id, name });
+      S.set('profiles', l);
+    }
+  }
+  const map = { server: 'server', user: 'user', pass: 'pass', m3u: 'url', epg: 'epg' };
+  let n = 0;
+  for (const f of Object.keys(map)) {
+    const v = String(d[f] || '').trim();
+    if (v) { setFor(id, map[f], v); n++; }
+  }
+  if (setupApi) { setupApi.close(); setupApi = null; }
+  toast(n ? 'Einrichtung empfangen' : 'Einrichtung: keine Änderungen', 3000);
+  if (id !== PID) await switchProfile(id);
+  else if (n && playlistUrl()) refreshPlaylist();
+}
+
+async function showSetup() {
+  const body = el('div');
+  body.innerHTML = `
+    <div class="small">Öffne auf dem Handy oder PC im selben WLAN diese Adresse und gib den Device Key ein:</div>
+    <div id="su-url" style="font-size:1.3rem;margin:.8rem 0;color:var(--accent)">wird gestartet …</div>
+    <div class="small">Device Key</div>
+    <div style="font-size:1.8rem;letter-spacing:.2em;font-weight:700;margin:.3rem 0 .8rem">${esc(deviceKey())}</div>
+    <div class="small">Nur im eigenen WLAN nutzen; die Daten werden unverschlüsselt im Heimnetz übertragen. Der Server läuft nur, solange dieses Fenster offen ist.</div>`;
+  const api = openModal({
+    title: 'Einrichtung per Handy/PC (Heimnetz)',
+    body,
+    buttons: [{ label: 'Schließen' }],
+    onClose: () => { if (setupApi === api) setupApi = null; try { window.api.setupStop(); } catch (e) { /* egal */ } }
+  });
+  setupApi = api;
+  try {
+    const r = await window.api.setupStart(deviceKey());
+    const u = $('#su-url', api.m);
+    if (u) u.innerHTML = (r.ips.length ? r.ips : ['<IP-Adresse>']).map((ip) => esc(`http://${ip}:${r.port}`)).join('<br>');
+  } catch (e) {
+    const u = $('#su-url', api.m);
+    if (u) u.textContent = 'Fehler: ' + errMsg(e);
+  }
 }
 
 /* ---------------- Ereignisse ---------------- */
@@ -2886,6 +3191,8 @@ document.addEventListener('input', (e) => {
 });
 
 playerEl.addEventListener('mousemove', showControls);
+playerEl.addEventListener('contextmenu', (e) => { if (!state.full || !cur) return; e.preventDefault(); showPlayerMenu(); });
+if (window.api.onSetupData) window.api.onSetupData((d) => { applySetupData(d); });
 let clickTimer = 0;
 video.addEventListener('click', () => {
   if (!state.full) return;
@@ -3039,6 +3346,9 @@ function fullKey(e) {
   if (k === 'a' || k === 'A') { cycleAspect(); return; }
   if (k === 'i' || k === 'I') { showNowInfo(); showControls(); return; }
   if (k === 'f' || k === 'F') { if (cur) toggleFav(cur); return; }
+  if (live && /^[0-9]$/.test(k) && !e.ctrlKey && !e.altKey) { e.preventDefault(); digitKey(k); showControls(); return; }
+  if (live && (k === 'l' || k === 'L')) { lastChannel(); return; }
+  if (k === 't' || k === 'T') { e.preventDefault(); showPlayerMenu(); return; }
   if (k === 'MediaTrackNext') zap(1);
   if (k === 'MediaTrackPrevious') zap(-1);
 }

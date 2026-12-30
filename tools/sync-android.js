@@ -12,7 +12,7 @@ const dest = path.join(root, 'android', 'app', 'src', 'main', 'assets', 'www');
 fs.rmSync(dest, { recursive: true, force: true });
 fs.mkdirSync(dest, { recursive: true });
 fs.cpSync(path.join(root, 'public'), dest, { recursive: true });
-for (const f of ['sources.json', 'fixtures.json', 'standings.json', 'tv.json']) {
+for (const f of ['sources.json', 'fixtures.json', 'standings.json', 'tv.json', 'media.json']) {
   fs.copyFileSync(path.join(root, f), path.join(dest, f));
 }
 console.log('Android-Assets aktualisiert:', path.relative(root, dest));

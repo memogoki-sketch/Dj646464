@@ -603,3 +603,10 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
   .ticker-track { animation: none; }
 }
+
+/* Radio & FBTV */
+body[data-mode="media"] .controls{display:none}
+.media-grid{grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}
+.media-card .player{width:100%;margin:.5rem 0}
+.media-links{display:flex;flex-wrap:wrap;gap:.5rem;margin:.6rem 0}
+.media-card .caveat{color:#8a5a00;font-size:.85em}

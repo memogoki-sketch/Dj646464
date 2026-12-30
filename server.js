@@ -96,6 +96,10 @@ function handleApi(req, res, url) {
     });
   }
   if (url.pathname === '/api/live') return sendJson(res, 200, liveStore.view());
+  if (url.pathname === '/api/media') {
+    try { return sendJson(res, 200, JSON.parse(fs.readFileSync(path.join(__dirname, 'media.json'), 'utf8'))); }
+    catch (e) { return sendJson(res, 200, { items: [], error: 'media.json: ' + e.message }); }
+  }
   if (url.pathname === '/api/sports') return sendJson(res, 200, SPORTS);
   if (url.pathname === '/api/status') {
     return sendJson(res, 200, { updatedAt: cache.updatedAt, sources: cache.status.concat(liveStore.state.result.status) });

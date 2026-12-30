@@ -89,6 +89,14 @@ Oben in der App wechselst du zwischen **Nachrichten, Tabelle, Spiele und TV-Send
 - **Spiele:** Nächste Spiele, laufende Spiele (LIVE mit Minute und Stand) und letzte Ergebnisse, mit Sender-Filter. Live-Spiele kommen für die Süper Lig automatisch; alle anderen Sportarten pflegst du in `fixtures.json` (Vorlage: `fixtures.example.json`). Ohne `homeScore`/`awayScore` ist ein Spiel anstehend, mit Ergebnis steht es bei den Ergebnissen. Optional `"tv": "beIN Sports"` überschreibt den Sender eines Spiels.
 - **TV-Sender:** Welcher Wettbewerb läuft auf welchem Kanal (Fernsehen oder Stream, frei oder Abo), mit Quelle und Stand. Gepflegt in `tv.json`. Einträge, die älter als etwa fünf Monate sind, werden als „bitte prüfen“ markiert, denn Übertragungsrechte ändern sich.
 
+## Radio & FBTV
+
+Der Bereich **📻 Radio & FBTV** zeigt Radyo Fenerbahçe (97.0 FM Istanbul) und FB TV (Vereinssender, Fernsehen und Internet/YouTube) mit Beschreibung, Links, Quelle und Stand. Die Einträge stehen in `media.json`.
+
+- Der Knopf „Web-Player öffnen“ öffnet die Seite des Radios im Browser. Die Adresse stammt aus Radioverzeichnissen und ist nicht offiziell bestätigt.
+- Willst du das Radio direkt in der App hören, trage in `media.json` bei `"stream"` eine direkte Audio-Adresse ein (https, z. B. `.mp3`/`.aac`). Dann erscheint ein Player in der Karte. Ich habe keine Stream-Adresse erfunden: ohne sie gibt es keinen Player.
+- FB TV: Es gibt keine bestätigte feste Live-Adresse. Der Knopf öffnet eine YouTube-Suche nach dem Livestream, die Kanalnummer im Fernsehen hängt vom Anbieter ab.
+
 Die Sender gelten für die Türkei (beIN Sports, S Sport, TRT, …). In Deutschland laufen die Spiele oft woanders.
 
 Wichtig: Die Live-Schnittstellen (inoffizielle ESPN-JSON-Adressen, TheSportsDB) konnten bei der Entwicklung nicht gegen das echte Internet getestet werden, nur gegen einen Nachbau. Unter „Quellenstatus“ siehst du, ob sie bei dir funktionieren. Wenn nicht, funktionieren `standings.json` und `fixtures.json` weiterhin.

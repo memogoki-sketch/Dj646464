@@ -1,0 +1,36 @@
+{
+  "_hinweis": "Radio und Fernsehen des Vereins. Pro Eintrag: kind (radio | tv), name, desc, badges (Kurztexte), links (label + url), source (Quelle) und asOf (Stand). Optional \"stream\": direkte Audio-Adresse (https, z. B. .mp3 oder .aac) - dann spielt die App das Radio selbst ab. Ohne \"stream\" öffnet der Knopf die Web-Seite des Senders.",
+  "updatedAt": "2026-12-30",
+  "note": "Die Links führen auf die Seiten der Sender. Ob der Web-Player dort aktuell läuft, siehst du beim Öffnen; das Radio wurde im Juni 2026 wieder vom Verein übernommen.",
+  "items": [
+    {
+      "id": "radyo-fenerbahce",
+      "kind": "radio",
+      "name": "Radyo Fenerbahçe",
+      "desc": "Das Radio des Vereins, Istanbul 97.0 FM. Läuft seit 2011; im Juni 2026 hat der Verein den Sender wieder selbst übernommen und will ihn zurück ins alte Sendezentrum holen.",
+      "badges": ["97.0 FM Istanbul", "kostenlos", "Türkisch"],
+      "stream": "",
+      "links": [
+        { "label": "Web-Player öffnen", "url": "https://live.radyofenerbahce.org/html5" },
+        { "label": "Seite des Vereins", "url": "https://www.fenerbahce.org/radyo-fenerbahce.html" }
+      ],
+      "source": "https://www.cnnturk.com/spor/radyo-fenerbahce-yeniden-fenerbahcenin-kontrolunde-3431562",
+      "asOf": "2026-06-16",
+      "caveat": "Die Web-Player-Adresse stammt aus Radioverzeichnissen (radyolar.net.tr, onlineradiobox) und ist nicht offiziell bestätigt."
+    },
+    {
+      "id": "fbtv",
+      "kind": "tv",
+      "name": "FB TV (FBTV)",
+      "desc": "Der Vereinssender: Programme, Interviews, Pressekonferenzen, Vorstellungen und Übertragungen aus mehreren Sportarten. Wichtige Vereinsnachrichten werden im FBTV-Livestream verkündet (z. B. die Trainerverpflichtung am 18.06.2026).",
+      "badges": ["Fernsehen", "Internet / YouTube", "Teils Abo (Katıl)"],
+      "links": [
+        { "label": "FB TV live auf YouTube suchen", "url": "https://www.youtube.com/results?search_query=FB+TV+Fenerbah%C3%A7e+canl%C4%B1+yay%C4%B1n" },
+        { "label": "Vereinsseite", "url": "https://www.fenerbahce.org" }
+      ],
+      "source": "https://www.haberler.com/haber/fb-tv-nereden-canli-izlenir-fb-tv-hangi-kanaldan-19963468-haberi/",
+      "asOf": "2026-06-18",
+      "caveat": "Fernsehen: Die Kanalnummer hängt vom Anbieter ab (2022 belegt: Digitürk Kanal 76), bitte beim eigenen Anbieter prüfen. Einzelne Spiele laufen als Zusatz-Übertragung auf YouTube („Katıl“, kostenpflichtig) oder gemeinsam mit einem Sender."
+    }
+  ]
+}

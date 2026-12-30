@@ -14,11 +14,11 @@
     ticker: $('ticker'), tickerTrack: $('ticker-track'),
     statusBtn: $('status-btn'), statusDialog: $('status-dialog'), statusList: $('status-list'),
     fixtures: $('fixtures'), fxUpcoming: $('fx-upcoming'), fxResults: $('fx-results'),
-    panelTable: $('panel-table'), panelMatches: $('panel-matches'), panelTv: $('panel-tv'),
+    panelTable: $('panel-table'), panelMatches: $('panel-matches'), panelTv: $('panel-tv'), panelMedia: $('panel-media'),
     lb: $('lightbox'), lbImg: $('lb-img'), lbTitle: $('lb-title'), lbMeta: $('lb-meta'), lbOpen: $('lb-open'),
   };
 
-  const state = { sport: 'all', q: '', view: 'cards', items: [], updatedAt: null, live: null, mode: 'news', tableId: null, channel: null, shown: PAGE, loaded: false, lbList: [], lbIndex: 0 };
+  const state = { sport: 'all', q: '', view: 'cards', items: [], updatedAt: null, live: null, media: null, mode: 'news', tableId: null, channel: null, shown: PAGE, loaded: false, lbList: [], lbIndex: 0 };
 
   // ---------- Hilfsfunktionen ----------
 
@@ -127,6 +127,11 @@
         if (!res.ok) throw new Error('HTTP ' + res.status);
         return res.json();
       },
+      async media() {
+        const res = await fetch('/api/media');
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      },
       async status() {
         const res = await fetch('/api/status');
         return res.json();
@@ -228,6 +233,9 @@
           updatedAt: liveAt, refreshing: Boolean(liveRunning), status: liveResult.status || [],
           configured: Boolean(c.live && ((c.live.tables || []).length || (c.live.matches || []).length)),
         });
+      },
+      async media() {
+        try { return JSON.parse(window.AndroidBridge.readAsset('www/media.json')); } catch (e) { return { items: [], error: 'media.json: ' + e.message }; }
       },
       async status() { return { updatedAt: cache.updatedAt, sources: cache.status.concat(liveResult.status || []) }; },
       async refresh() { await Promise.all([refresh(), refreshLive()]); },
@@ -606,6 +614,41 @@
     }
   }
 
+  function renderMediaPanel() {
+    const root = els.panelMedia;
+    root.replaceChildren();
+    const d = state.media;
+    if (!d) { root.append(el('p', { class: 'empty', text: 'Lade …' })); return; }
+    const items = d.items || [];
+    if (d.error) root.append(el('div', { class: 'box warn', text: d.error }));
+    const note = [d.note, d.updatedAt ? 'Stand der Sammlung: ' + fmtDay(d.updatedAt) + '.' : ''].filter(Boolean).join(' ');
+    if (note) root.append(el('p', { class: 'panel-note', text: note }));
+    if (!items.length && !d.error) root.append(el('div', { class: 'box', text: 'Noch keine Einträge. Du kannst sie in media.json ergänzen (siehe README).' }));
+    const grid = el('div', { class: 'tv-grid media-grid' });
+    items.forEach((it) => {
+      const card = el('div', { class: 'tv-card media-card' }, [
+        el('h3', { text: (it.kind === 'radio' ? '📻 ' : '📺 ') + it.name }),
+      ]);
+      if ((it.badges || []).length) card.append(el('div', { class: 'ch-row' }, it.badges.map((b) => el('span', { class: 'ch', text: b }))));
+      if (it.desc) card.append(el('p', { class: 'note', text: it.desc }));
+      if (/^https:\/\//i.test(it.stream || '')) {
+        const audio = el('audio', { controls: '', preload: 'none', src: it.stream, class: 'player' });
+        const err = el('p', { class: 'note', text: '' });
+        audio.addEventListener('error', () => { err.textContent = 'Der Stream lässt sich nicht abspielen. Nutze den Web-Player.'; });
+        card.append(audio, err);
+      }
+      if ((it.links || []).length) {
+        card.append(el('div', { class: 'media-links' }, it.links.filter((l) => /^https?:\/\//i.test(l.url)).map((l) => el('a', { class: 'btn', href: l.url, target: '_blank', rel: 'noopener noreferrer', text: l.label + ' ↗' }))));
+      }
+      if (it.caveat) card.append(el('p', { class: 'note caveat', text: 'Hinweis: ' + it.caveat }));
+      const foot = el('div', { class: 'foot-line' }, [el('span', { text: 'Stand: ' + (it.asOf || 'unbekannt') })]);
+      if (/^https?:\/\//i.test(it.source || '')) foot.append(el('a', { href: it.source, target: '_blank', rel: 'noopener noreferrer', text: 'Quelle ↗' }));
+      card.append(foot);
+      grid.append(card);
+    });
+    root.append(grid);
+  }
+
   function renderModes() {
     document.querySelectorAll('.mode').forEach((b) => {
       b.setAttribute('aria-pressed', String(b.dataset.mode === state.mode));
@@ -624,6 +667,7 @@
     els.panelTable.hidden = state.mode !== 'table';
     els.panelMatches.hidden = state.mode !== 'matches';
     els.panelTv.hidden = state.mode !== 'tv';
+    els.panelMedia.hidden = state.mode !== 'media';
     if (news) {
       renderNews();
     } else {
@@ -637,6 +681,11 @@
     if (state.mode === 'table') renderTablePanel();
     else if (state.mode === 'matches') renderMatchesPanel();
     else if (state.mode === 'tv') renderTvPanel();
+    else if (state.mode === 'media') renderMediaPanel();
+  }
+
+  async function loadMedia() {
+    try { state.media = await Data.media(); if (state.mode === 'media') renderMediaPanel(); } catch (e) { /* Radio und FBTV sind optional */ }
   }
 
   let liveTimer = null;
@@ -766,10 +815,11 @@
     const savedSport = store('fbSport');
     if (savedSport === 'all' || SPORTS[savedSport]) state.sport = savedSport;
     const savedMode = store('fbMode');
-    if (['news', 'table', 'matches', 'tv'].includes(savedMode)) state.mode = savedMode;
+    if (['news', 'table', 'matches', 'tv', 'media'].includes(savedMode)) state.mode = savedMode;
     render();
     load();
     loadLive();
+    loadMedia();
     setInterval(load, 2 * 60 * 1000);
   })();
 }());

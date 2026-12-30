@@ -337,6 +337,19 @@ function serve(handler) {
 
   const TV_TEXT = fs.readFileSync(path.join(__dirname, '..', 'tv.json'), 'utf8');
 
+  await test('media.json: gültig, Links http(s), Stream nur https, Quelle und Stand je Eintrag', () => {
+    const m = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'media.json'), 'utf8'));
+    assert.ok(m.items.length >= 2);
+    assert.ok(m.items.some((i) => i.kind === 'radio') && m.items.some((i) => i.kind === 'tv'));
+    for (const it of m.items) {
+      assert.ok(it.id && it.name && /^(radio|tv)$/.test(it.kind), it.id);
+      assert.ok(it.links.length && it.links.every((l) => /^https?:\/\//.test(l.url) && l.label), it.id + ' Links');
+      assert.ok(!it.stream || /^https:\/\//.test(it.stream), it.id + ' Stream');
+      assert.match(it.source, /^https?:\/\//);
+      assert.match(it.asOf, /^\d{4}-\d{2}-\d{2}$/);
+    }
+  });
+
   await test('tv.json: gültig, Quellen vorhanden, Sender normalisiert', () => {
     const tv = live.parseTvText(TV_TEXT);
     assert.deepStrictEqual(tv.errors, []);
